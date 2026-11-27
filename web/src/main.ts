@@ -75,8 +75,9 @@ async function initialize() {
     // --------------------------------------------------
 
     const CHUNK_SIZE = engine.VoxelChunk.size();
-    const WORLD_WIDTH = 5;
-    const WORLD_SIZE = CHUNK_SIZE * WORLD_WIDTH;
+    const CHUNK_RADIUS = 2;
+    const VIEW_DIAMETER = CHUNK_RADIUS * 2 + 1;
+    const WORLD_SIZE = CHUNK_SIZE * VIEW_DIAMETER;
 
     let worldSeed = Math.floor(Math.random() * 1000000000);
 
@@ -440,8 +441,8 @@ async function initialize() {
 
       cloudObjects.push({
         mesh,
-        baseX: cloudRandom() * WORLD_SIZE,
-        baseZ: cloudRandom() * WORLD_SIZE,
+        baseX: (cloudRandom() - 0.5) * WORLD_SIZE,
+        baseZ: (cloudRandom() - 0.5) * WORLD_SIZE,
         altitude: 39 + cloudRandom() * 9,
         speed: 0.25 + cloudRandom() * 0.4,
         phase: cloudRandom() * Math.PI * 2,
@@ -451,13 +452,10 @@ async function initialize() {
 
     function updateClouds(elapsed: number) {
       for (const cloud of cloudObjects) {
-        const wrapWidth = WORLD_SIZE + 24;
+        const x = player.position.x + cloud.baseX
+          + elapsed * cloud.speed;
 
-        const x = (
-          cloud.baseX + elapsed * cloud.speed + 12
-        ) % wrapWidth - 12;
-
-        const z = cloud.baseZ
+        const z = player.position.z + cloud.baseZ
           + Math.sin(elapsed * 0.08 + cloud.phase) * 1.8;
 
         const y = cloud.altitude
@@ -568,7 +566,16 @@ async function initialize() {
       return geometry;
     }
 
-    function generateVegetation(seed: number) {
+    function generateVegetation(
+      seed: number,
+      centerChunkX: number,
+      centerChunkZ: number
+    ) {
+      const minX = (centerChunkX - CHUNK_RADIUS) * CHUNK_SIZE;
+      const minZ = (centerChunkZ - CHUNK_RADIUS) * CHUNK_SIZE;
+      const maxX = minX + WORLD_SIZE;
+      const maxZ = minZ + WORLD_SIZE;
+
       for (const child of [...vegetationGroup.children]) {
         const mesh = child as THREE.InstancedMesh;
         mesh.geometry.dispose();
@@ -624,8 +631,8 @@ async function initialize() {
       const grassColors: THREE.Color[] = [];
 
       const dummy = new THREE.Object3D();
-      const worldCenterX = WORLD_SIZE / 2;
-      const worldCenterZ = WORLD_SIZE / 2;
+      const worldCenterX = centerChunkX * CHUNK_SIZE + CHUNK_SIZE / 2;
+      const worldCenterZ = centerChunkZ * CHUNK_SIZE + CHUNK_SIZE / 2;
 
       function addInstance(
         matrices: THREE.Matrix4[],
@@ -649,8 +656,8 @@ async function initialize() {
       }
 
       // Trees: clustered forests with open areas between them.
-      for (let x = 3; x < WORLD_SIZE - 3; x += 2.5) {
-        for (let z = 3; z < WORLD_SIZE - 3; z += 2.5) {
+      for (let x = minX + 3; x < maxX - 3; x += 2.5) {
+        for (let z = minZ + 3; z < maxZ - 3; z += 2.5) {
           const gx = Math.floor(x / 2.5);
           const gz = Math.floor(z / 2.5);
 
@@ -664,7 +671,10 @@ async function initialize() {
           // Keep the initial player spawn area clear.
           const dx = x - worldCenterX;
           const dz = z - worldCenterZ;
-          if (dx * dx + dz * dz < 36) continue;
+          if (
+            Math.abs(x - 40) < 6 &&
+            Math.abs(z - 40) < 6
+          ) continue;
 
           const ground = getTerrainHeight(x, z);
           if (ground > 36) continue;
@@ -722,8 +732,8 @@ async function initialize() {
       }
 
       // Grass tufts: denser in open meadows, sparse beneath forests.
-      for (let x = 1; x < WORLD_SIZE - 1; x += 1.6) {
-        for (let z = 1; z < WORLD_SIZE - 1; z += 1.6) {
+      for (let x = minX + 1; x < maxX - 1; x += 1.6) {
+        for (let z = minZ + 1; z < maxZ - 1; z += 1.6) {
           const gx = Math.floor(x / 1.6);
           const gz = Math.floor(z / 1.6);
 
@@ -811,103 +821,148 @@ async function initialize() {
         player.position.z
       );
 
+      sky.position.copy(camera.position);
       camera.rotation.order = 'YXZ';
       camera.rotation.y = yaw;
       camera.rotation.x = pitch;
     }
 
     // --------------------------------------------------
-    // WORLD GENERATION
+    // STREAMED WORLD
     // --------------------------------------------------
 
-    function generateWorld(seed: number) {
-      for (const child of [...worldGroup.children]) {
-        const mesh = child as THREE.Mesh;
-        mesh.geometry.dispose();
-      }
+    const loadedChunks = new Map<string, THREE.Mesh>();
+    const terrainMaterial = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 1,
+      metalness: 0
+    });
 
-      worldGroup.clear();
+    let streamCenterChunkX = Number.NaN;
+    let streamCenterChunkZ = Number.NaN;
 
-      let totalBlocks = 0;
-      let totalVertices = 0;
+    function chunkKey(x: number, z: number): string {
+      return `${x},${z}`;
+    }
 
-      const material = new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 1,
-        metalness: 0
-      });
+    function createChunk(chunkX: number, chunkZ: number, seed: number) {
+      const chunk = new engine.VoxelChunk();
+      chunk.generateTerrain(chunkX, chunkZ, seed);
 
-      for (let x = 0; x < WORLD_WIDTH; x++) {
-        for (let z = 0; z < WORLD_WIDTH; z++) {
-          const chunk = new engine.VoxelChunk();
+      const rawMesh = chunk.buildMesh();
+      const vertexCount = rawMesh.size() / 9;
+      const positions = new Float32Array(vertexCount * 3);
+      const normals = new Float32Array(vertexCount * 3);
+      const colors = new Float32Array(vertexCount * 3);
 
-          chunk.generateTerrain(x, z, seed);
-
-          const rawMesh = chunk.buildMesh();
-          const vertexCount = rawMesh.size() / 9;
-
-          const positions = new Float32Array(vertexCount * 3);
-          const normals = new Float32Array(vertexCount * 3);
-          const colors = new Float32Array(vertexCount * 3);
-
-          for (let i = 0; i < vertexCount; i++) {
-            const offset = i * 9;
-
-            for (let j = 0; j < 3; j++) {
-              positions[i * 3 + j] = rawMesh.get(offset + j);
-              normals[i * 3 + j] = rawMesh.get(offset + 3 + j);
-              colors[i * 3 + j] = rawMesh.get(offset + 6 + j);
-            }
-          }
-
-          rawMesh.delete();
-
-          const geometry = new THREE.BufferGeometry();
-
-          geometry.setAttribute(
-            'position',
-            new THREE.BufferAttribute(positions, 3)
-          );
-
-          geometry.setAttribute(
-            'normal',
-            new THREE.BufferAttribute(normals, 3)
-          );
-
-          geometry.setAttribute(
-            'color',
-            new THREE.BufferAttribute(colors, 3)
-          );
-
-          const terrain = new THREE.Mesh(geometry, material);
-
-          terrain.position.set(
-            x * CHUNK_SIZE,
-            0,
-            z * CHUNK_SIZE
-          );
-
-          terrain.receiveShadow = true;
-
-          worldGroup.add(terrain);
-
-          totalBlocks += chunk.countNonAir();
-          totalVertices += vertexCount;
-
-          chunk.delete();
+      for (let i = 0; i < vertexCount; i++) {
+        const offset = i * 9;
+        for (let j = 0; j < 3; j++) {
+          positions[i * 3 + j] = rawMesh.get(offset + j);
+          normals[i * 3 + j] = rawMesh.get(offset + 3 + j);
+          colors[i * 3 + j] = rawMesh.get(offset + 6 + j);
         }
       }
 
-      generateVegetation(seed);
+      rawMesh.delete();
+      chunk.delete();
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+      const terrain = new THREE.Mesh(geometry, terrainMaterial);
+      terrain.position.set(chunkX * CHUNK_SIZE, 0, chunkZ * CHUNK_SIZE);
+      terrain.receiveShadow = true;
+      terrain.userData.chunkX = chunkX;
+      terrain.userData.chunkZ = chunkZ;
+
+      worldGroup.add(terrain);
+      loadedChunks.set(chunkKey(chunkX, chunkZ), terrain);
+    }
+
+    function updateStreaming(force = false) {
+      const centerX = Math.floor(player.position.x / CHUNK_SIZE);
+      const centerZ = Math.floor(player.position.z / CHUNK_SIZE);
+
+      if (
+        !force &&
+        centerX === streamCenterChunkX &&
+        centerZ === streamCenterChunkZ
+      ) return;
+
+      streamCenterChunkX = centerX;
+      streamCenterChunkZ = centerZ;
+
+      // Load nearby chunks first, nearest to the player.
+      const desired: Array<{ x: number; z: number; distance: number }> = [];
+      for (let x = centerX - CHUNK_RADIUS; x <= centerX + CHUNK_RADIUS; x++) {
+        for (let z = centerZ - CHUNK_RADIUS; z <= centerZ + CHUNK_RADIUS; z++) {
+          desired.push({
+            x,
+            z,
+            distance: Math.max(Math.abs(x - centerX), Math.abs(z - centerZ))
+          });
+        }
+      }
+      desired.sort((a, b) => a.distance - b.distance);
+
+      for (const target of desired) {
+        const key = chunkKey(target.x, target.z);
+        if (!loadedChunks.has(key)) {
+          createChunk(target.x, target.z, worldSeed);
+        }
+      }
+
+      // Release meshes and GPU buffers outside the active 5x5 window.
+      for (const [key, mesh] of loadedChunks) {
+        const chunkX = mesh.userData.chunkX as number;
+        const chunkZ = mesh.userData.chunkZ as number;
+        if (
+          Math.abs(chunkX - centerX) > CHUNK_RADIUS ||
+          Math.abs(chunkZ - centerZ) > CHUNK_RADIUS
+        ) {
+          worldGroup.remove(mesh);
+          mesh.geometry.dispose();
+          loadedChunks.delete(key);
+        }
+      }
+
+      generateVegetation(worldSeed, centerX, centerZ);
 
       status.textContent =
-        `SEED ${seed} | ${WORLD_WIDTH * WORLD_WIDTH} CHUNKS | ${totalBlocks} BLOCKS`;
+        `SEED ${worldSeed} | ${loadedChunks.size} ACTIVE CHUNKS | STREAMING`;
 
-      console.log('INFYNITI Worlds initialized');
-      console.log('World seed:', seed);
-      console.log('Chunks:', WORLD_WIDTH * WORLD_WIDTH);
-      console.log('Terrain blocks:', totalBlocks);
-      console.log('Greedy mesh vertices:', totalVertices);
+      console.log('Streaming window updated:', {
+        center: [centerX, centerZ],
+        loadedChunks: loadedChunks.size
+      });
+    }
+
+    function generateWorld(seed: number) {
+      worldSeed = seed;
+
+      for (const mesh of loadedChunks.values()) {
+        worldGroup.remove(mesh);
+        mesh.geometry.dispose();
+      }
+      loadedChunks.clear();
+
+      for (const child of [...vegetationGroup.children]) {
+        const mesh = child as THREE.InstancedMesh;
+        mesh.geometry.dispose();
+        if (Array.isArray(mesh.material)) {
+          mesh.material.forEach(material => material.dispose());
+        } else {
+          mesh.material.dispose();
+        }
+      }
+      vegetationGroup.clear();
+
+      streamCenterChunkX = Number.NaN;
+      streamCenterChunkZ = Number.NaN;
+      updateStreaming(true);
     }
 
     // --------------------------------------------------
@@ -993,15 +1048,8 @@ async function initialize() {
         const nextZ =
           player.position.z + movement.z * speed * delta;
 
-        const margin = player.radius + 0.1;
-
-        if (
-          nextX > margin && nextX < WORLD_SIZE - margin &&
-          nextZ > margin && nextZ < WORLD_SIZE - margin
-        ) {
-          player.position.x = nextX;
-          player.position.z = nextZ;
-        }
+        player.position.x = nextX;
+        player.position.z = nextZ;
       }
 
       const ground = getTerrainHeight(
@@ -1049,7 +1097,8 @@ async function initialize() {
       skyUniforms.daylight.value = daylight;
 
       // Move the directional light with the sun.
-      sunlight.position.copy(worldCenter)
+      sunlight.target.position.copy(player.position);
+      sunlight.position.copy(player.position)
         .addScaledVector(sunDirection, 140);
 
       sunlight.intensity = daylight * 3.2;
@@ -1057,7 +1106,7 @@ async function initialize() {
       hemisphere.intensity = 0.25 + daylight * 1.3;
 
       // The visible sun follows the same direction.
-      sunMesh.position.copy(worldCenter)
+      sunMesh.position.copy(player.position)
         .addScaledVector(sunDirection, 180);
 
       sunMesh.visible = sunDirection.y > -0.08;
@@ -1112,8 +1161,6 @@ async function initialize() {
 
       status.textContent = 'GENERATING NEW WORLD...';
 
-      generateWorld(worldSeed);
-
       player.position.set(
         40,
         getTerrainHeight(40, 40) + 2,
@@ -1122,7 +1169,7 @@ async function initialize() {
 
       player.velocityY = 0;
       player.grounded = true;
-
+      generateWorld(worldSeed);
       updateCamera();
     });
 
@@ -1143,6 +1190,7 @@ async function initialize() {
       const elapsed = clock.elapsedTime;
 
       updatePlayer(delta);
+      updateStreaming();
       updateSun(elapsed);
       updateClouds(elapsed);
 
