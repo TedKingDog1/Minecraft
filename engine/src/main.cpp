@@ -25,7 +25,7 @@ private:
     std::array<uint8_t, TOTAL> blocks{};
     int chunkX = 0;
     int chunkZ = 0;
-    uint32_t seed = 12345;
+    static constexpr uint32_t TERRAIN_VARIATION = 12345;
 
     static constexpr std::array<int, 3> DIMS = {
         SIZE_X, SIZE_Y, SIZE_Z
@@ -152,12 +152,12 @@ private:
     uint8_t sampleWorld(int x, int y, int z) const {
         if (y < 0 || y >= SIZE_Y) return 0;
 
-        int height = terrainHeight(x, z, seed);
+        int height = terrainHeight(x, z, TERRAIN_VARIATION);
 
         if (y > height) return 0;
 
         if (y == height) {
-            return surfaceType(x, z, seed, height);
+            return surfaceType(x, z, TERRAIN_VARIATION, height);
         }
 
         if (y >= height - 3) {
@@ -203,25 +203,24 @@ public:
         return SIZE_Y;
     }
 
-    static float terrainHeightAt(float x, float z, uint32_t worldSeed) {
-        return terrainHeightSmooth(x, z, worldSeed);
+    static float terrainHeightAt(float x, float z) {
+        return terrainHeightSmooth(x, z, TERRAIN_VARIATION);
     }
 
-    void generateTerrain(int cx, int cz, uint32_t worldSeed) {
+    void generateTerrain(int cx, int cz) {
         blocks.fill(0);
 
         chunkX = cx;
         chunkZ = cz;
-        seed = worldSeed;
 
         for (int x = 0; x < SIZE_X; x++) {
             for (int z = 0; z < SIZE_Z; z++) {
                 int worldX = cx * SIZE_X + x;
                 int worldZ = cz * SIZE_Z + z;
 
-                int top = terrainHeight(worldX, worldZ, seed);
+                int top = terrainHeight(worldX, worldZ, TERRAIN_VARIATION);
                 uint8_t surface = surfaceType(
-                    worldX, worldZ, seed, top
+                    worldX, worldZ, TERRAIN_VARIATION, top
                 );
 
                 for (int y = 0; y <= top; y++) {
@@ -261,7 +260,7 @@ public:
             return terrainHeightSmooth(
                 static_cast<float>(originX) + x,
                 static_cast<float>(originZ) + z,
-                seed
+                TERRAIN_VARIATION
             ) - y;
         };
         auto normalAt = [&](const Vec3& p) {
