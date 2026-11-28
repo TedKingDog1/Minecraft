@@ -1059,17 +1059,11 @@ async function initialize() {
       updateStreaming(true);
     }
 
-    heightmapButton.addEventListener('click', () => heightmapFileInput.click());
-
-    heightmapFileInput.addEventListener('change', async () => {
-      const file = heightmapFileInput.files?.[0];
-      if (!file) return;
-
-      mapStatus.textContent = 'READING HEIGHTMAP...';
+    async function applyHeightmap(bitmap: ImageBitmap, label: string) {
+      mapStatus.textContent = `READING ${label.toUpperCase()} HEIGHTMAP...`;
       heightmapButton.disabled = true;
 
       try {
-        const bitmap = await createImageBitmap(file);
         const maxSpan = 512;
         const scale = Math.min(
           1,
@@ -1093,7 +1087,6 @@ async function initialize() {
         context.imageSmoothingEnabled = true;
         context.imageSmoothingQuality = 'high';
         context.drawImage(bitmap, 0, 0, targetWidth, targetDepth);
-        bitmap.close();
 
         const pixels = context.getImageData(0, 0, targetWidth, targetDepth).data;
         const values = new engine.FloatVector();
@@ -1132,17 +1125,57 @@ async function initialize() {
         updateCamera();
 
         mapStatus.textContent =
-          `HEIGHTMAP LOADED · ${targetWidth} × ${targetDepth} SAMPLES · ${activeMapWidth} × ${activeMapDepth} WORLD UNITS`;
+          `${label.toUpperCase()} HEIGHTMAP ACTIVE · ${targetWidth} × ${targetDepth} SAMPLES · ${activeMapWidth} × ${activeMapDepth} WORLD UNITS`;
       } catch (error) {
         console.error('Heightmap import failed:', error);
         mapStatus.textContent = error instanceof Error
           ? `IMPORT FAILED · ${error.message}`
           : 'HEIGHTMAP IMPORT FAILED';
+        throw error;
       } finally {
+        bitmap.close();
         heightmapButton.disabled = false;
+      }
+    }
+
+    heightmapButton.addEventListener('click', () => heightmapFileInput.click());
+
+    heightmapFileInput.addEventListener('change', async () => {
+      const file = heightmapFileInput.files?.[0];
+      if (!file) return;
+
+      try {
+        await applyHeightmap(await createImageBitmap(file), 'Custom');
+      } catch (error) {
+        console.error('Custom heightmap could not be loaded:', error);
+      } finally {
         heightmapFileInput.value = '';
       }
     });
+
+    async function loadDefaultHeightmap() {
+      try {
+        const response = await fetch('/assets/default-heightmap.jpg.b64');
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+        const encoded = (await response.text()).trim();
+        const binary = atob(encoded);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+
+        const bitmap = await createImageBitmap(
+          new Blob([bytes], { type: 'image/jpeg' })
+        );
+        await applyHeightmap(bitmap, 'Default');
+      } catch (error) {
+        console.error('Default heightmap could not be loaded:', error);
+        mapStatus.textContent = 'DEFAULT HEIGHTMAP FAILED — IMPORT A MAP';
+      }
+    }
+
+    void loadDefaultHeightmap();
 
     // --------------------------------------------------
     // INPUT
