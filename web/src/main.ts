@@ -43,7 +43,7 @@ style.textContent = `
   #heightmap-scale-label { position:absolute;top:140px;left:28px;display:flex;align-items:center;gap:8px;color:#c7d5df;font-size:11px;pointer-events:auto;background:rgba(13,24,34,.88);padding:8px 10px;border-radius:3px; }
   #heightmap-scale { width:52px;background:#1b2b38;color:white;border:1px solid #536b7d;padding:4px; }
   #map-status { position:absolute;top:184px;left:28px;max-width:300px;color:#a8b8c8;font-size:10px;letter-spacing:1px;text-shadow:0 1px 3px #000; }
-  #settings-panel { display:none;position:absolute;top:132px;left:28px;width:300px;box-sizing:border-box;padding:16px;background:rgba(13,24,34,.96);border:1px solid #536b7d;border-radius:5px;pointer-events:auto;box-shadow:0 8px 28px rgba(0,0,0,.35); }
+  #settings-panel { display:none;position:absolute;top:132px;left:218px;width:300px;box-sizing:border-box;padding:16px;background:rgba(13,24,34,.96);border:1px solid #536b7d;border-radius:5px;pointer-events:auto;box-shadow:0 8px 28px rgba(0,0,0,.35); }
   #settings-panel.open { display:block; }
   .settings-title { font-size:12px;font-weight:800;letter-spacing:2px;margin-bottom:14px;color:#a9c9d9; }
   .setting-row { display:flex;flex-direction:column;gap:7px;margin:12px 0;font-size:12px;color:#d5e0e8; }
