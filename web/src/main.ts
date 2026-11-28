@@ -25,7 +25,7 @@ app.innerHTML = `
       <label class="setting-row"><span>Shadows</span><select id="shadow-quality"><option value="off">Off</option><option value="low">Low</option><option value="high" selected>High</option></select></label>
       <div id="performance-readout">Performance: measuring...</div>
     </section>
-    <div id="controls">WASD: MOVE &nbsp; SPACE: JUMP &nbsp; SHIFT: SPRINT<br>F: TOGGLE FLIGHT &nbsp; CLICK: CAPTURE MOUSE &nbsp; ESC: RELEASE</div>
+    <div id="controls">WASD: MOVE &nbsp; SPACE: JUMP &nbsp; SHIFT: SPRINT<br>F: TOGGLE FLIGHT &nbsp; SPACE: RISE &nbsp; SHIFT: DESCEND &nbsp; CLICK: CAPTURE MOUSE &nbsp; ESC: RELEASE</div>
     <div id="flight-indicator">FREE FLIGHT ACTIVE</div>
     <div id="crosshair">+</div>
     <div id="hint">CLICK TO PLAY</div>
@@ -1243,10 +1243,10 @@ async function initialize() {
     // --------------------------------------------------
 
     function updatePlayer(delta: number) {
+      // Flight translation stays level with the horizon; looking up/down
+      // changes view direction only, never altitude.
       const forward = new THREE.Vector3(
-        -Math.sin(yaw) * Math.cos(pitch),
-        -Math.sin(pitch),
-        -Math.cos(yaw) * Math.cos(pitch)
+        -Math.sin(yaw), 0, -Math.cos(yaw)
       );
 
       const right = new THREE.Vector3(
@@ -1260,11 +1260,11 @@ async function initialize() {
       if (keys.has('KeyD')) movement.add(right);
       if (keys.has('KeyA')) movement.sub(right);
 
-      const fast = keys.has('ShiftLeft') || keys.has('ShiftRight');
+      const fast = keys.has('ControlLeft') || keys.has('ControlRight');
 
       if (flying) {
         if (keys.has('Space')) movement.y += 1;
-        if (keys.has('ControlLeft') || keys.has('ControlRight')) movement.y -= 1;
+        if (keys.has('ShiftLeft') || keys.has('ShiftRight')) movement.y -= 1;
 
         if (movement.lengthSq() > 0) {
           movement.normalize();
