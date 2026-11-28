@@ -11,6 +11,15 @@ app.innerHTML = `
     <div id="brand">INFYNITI <span>WORLDS</span></div>
     <div id="status">GENERATING WORLD...</div>
     <button id="new-world">GENERATE NEW WORLD</button>
+    <button id="settings-toggle">GRAPHICS SETTINGS</button>
+    <section id="settings-panel">
+      <div class="settings-title">GRAPHICS SETTINGS</div>
+      <label class="setting-row"><span>Render distance <strong id="distance-value">5 × 5 (25 chunks)</strong></span><input id="render-distance" type="range" min="1" max="8" step="1" value="2"></label>
+      <label class="setting-row"><span>Automatic performance adjustment</span><input id="auto-adjust" type="checkbox"></label>
+      <label class="setting-row"><span>Terrain quality</span><select id="terrain-quality"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option></select></label>
+      <label class="setting-row"><span>Shadows</span><select id="shadow-quality"><option value="off">Off</option><option value="low">Low</option><option value="high" selected>High</option></select></label>
+      <div id="performance-readout">Performance: measuring...</div>
+    </section>
     <div id="controls">WASD: MOVE &nbsp; SPACE: JUMP &nbsp; SHIFT: SPRINT<br>CLICK: CAPTURE MOUSE &nbsp; ESC: RELEASE</div>
     <div id="crosshair">+</div>
     <div id="hint">CLICK TO PLAY</div>
@@ -26,6 +35,16 @@ style.textContent = `
   #status { position:absolute;top:62px;left:30px;color:#a8b8c8;font-size:11px;letter-spacing:2px; }
   #new-world { position:absolute;top:92px;left:28px;pointer-events:auto;background:#355d37;color:white;border:1px solid #6c9c61;padding:10px 14px;cursor:pointer;font-size:11px;letter-spacing:1px; }
   #new-world:hover { background:#477b48; }
+  #settings-toggle { position:absolute;top:92px;left:218px;pointer-events:auto;background:#263b4d;color:white;border:1px solid #536b7d;padding:10px 14px;cursor:pointer;font-size:11px;letter-spacing:1px; }
+  #settings-panel { display:none;position:absolute;top:132px;left:28px;width:300px;box-sizing:border-box;padding:16px;background:rgba(13,24,34,.96);border:1px solid #536b7d;border-radius:5px;pointer-events:auto;box-shadow:0 8px 28px rgba(0,0,0,.35); }
+  #settings-panel.open { display:block; }
+  .settings-title { font-size:12px;font-weight:800;letter-spacing:2px;margin-bottom:14px;color:#a9c9d9; }
+  .setting-row { display:flex;flex-direction:column;gap:7px;margin:12px 0;font-size:12px;color:#d5e0e8; }
+  .setting-row strong { display:block;color:#8fce79;font-size:11px;margin-top:4px; }
+  .setting-row input[type=range] { width:100%;accent-color:#75bd58; }
+  .setting-row input[type=checkbox] { accent-color:#75bd58;align-self:flex-start; }
+  .setting-row select { width:100%;background:#1b2b38;color:white;border:1px solid #536b7d;padding:7px;border-radius:3px; }
+  #performance-readout { border-top:1px solid #344958;padding-top:10px;margin-top:14px;font-size:11px;color:#9eabb8; }
   #controls { position:absolute;bottom:24px;left:28px;color:#9eabb8;font-size:11px;letter-spacing:1px;line-height:1.8; }
   #crosshair { position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:24px;color:white;text-shadow:0 1px 4px black; }
   #hint { position:absolute;top:calc(50% + 28px);left:50%;transform:translateX(-50%);font-size:11px;letter-spacing:2px;color:#d5e0e8;text-shadow:0 1px 4px black; }
@@ -38,6 +57,16 @@ const status = document.querySelector<HTMLDivElement>('#status')!;
 const viewport = document.querySelector<HTMLDivElement>('#viewport')!;
 const newWorldButton = document.querySelector<HTMLButtonElement>('#new-world')!;
 const hint = document.querySelector<HTMLDivElement>('#hint')!;
+const settingsToggle = document.querySelector<HTMLButtonElement>('#settings-toggle')!;
+const settingsPanel = document.querySelector<HTMLElement>('#settings-panel')!;
+const renderDistanceInput = document.querySelector<HTMLInputElement>('#render-distance')!;
+const distanceValue = document.querySelector<HTMLElement>('#distance-value')!;
+const autoAdjustInput = document.querySelector<HTMLInputElement>('#auto-adjust')!;
+const terrainQualityInput = document.querySelector<HTMLSelectElement>('#terrain-quality')!;
+const shadowQualityInput = document.querySelector<HTMLSelectElement>('#shadow-quality')!;
+const performanceReadout = document.querySelector<HTMLElement>('#performance-readout')!;
+
+settingsToggle.addEventListener('click', () => settingsPanel.classList.toggle('open'));
 
 async function initialize() {
   try {
@@ -68,6 +97,27 @@ async function initialize() {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
+    let terrainQuality: 'low' | 'medium' | 'high' = 'medium';
+    let shadowQuality: 'off' | 'low' | 'high' = 'high';
+
+    function applyTerrainQuality() {
+      const scale = terrainQuality === 'low' ? 0.7
+        : terrainQuality === 'high' ? 1.0 : 0.85;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio * scale, 1.5));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    function applyShadowQuality() {
+      sunlight.castShadow = shadowQuality !== 'off';
+      renderer.shadowMap.enabled = shadowQuality !== 'off';
+      const resolution = shadowQuality === 'high' ? 2048
+        : shadowQuality === 'low' ? 768 : 512;
+      sunlight.shadow.map?.dispose();
+      sunlight.shadow.map = null;
+      sunlight.shadow.mapSize.set(resolution, resolution);
+      renderer.shadowMap.needsUpdate = true;
+    }
+
     viewport.appendChild(renderer.domElement);
 
     // --------------------------------------------------
@@ -75,9 +125,8 @@ async function initialize() {
     // --------------------------------------------------
 
     const CHUNK_SIZE = engine.VoxelChunk.size();
-    const CHUNK_RADIUS = 2;
-    const VIEW_DIAMETER = CHUNK_RADIUS * 2 + 1;
-    const WORLD_SIZE = CHUNK_SIZE * VIEW_DIAMETER;
+    let renderDistance = 2;
+    const WORLD_SIZE = CHUNK_SIZE * (renderDistance * 2 + 1);
 
     let worldSeed = Math.floor(Math.random() * 1000000000);
 
@@ -571,10 +620,11 @@ async function initialize() {
       centerChunkX: number,
       centerChunkZ: number
     ) {
-      const minX = (centerChunkX - CHUNK_RADIUS) * CHUNK_SIZE;
-      const minZ = (centerChunkZ - CHUNK_RADIUS) * CHUNK_SIZE;
-      const maxX = minX + WORLD_SIZE;
-      const maxZ = minZ + WORLD_SIZE;
+      const activeWorldSize = CHUNK_SIZE * (renderDistance * 2 + 1);
+      const minX = (centerChunkX - renderDistance) * CHUNK_SIZE;
+      const minZ = (centerChunkZ - renderDistance) * CHUNK_SIZE;
+      const maxX = minX + activeWorldSize;
+      const maxZ = minZ + activeWorldSize;
 
       for (const child of [...vegetationGroup.children]) {
         const mesh = child as THREE.InstancedMesh;
@@ -840,6 +890,7 @@ async function initialize() {
 
     let streamCenterChunkX = Number.NaN;
     let streamCenterChunkZ = Number.NaN;
+    let chunkBuildQueue: Array<{ x: number; z: number }> = [];
 
     function chunkKey(x: number, z: number): string {
       return `${x},${z}`;
@@ -892,13 +943,14 @@ async function initialize() {
         centerZ === streamCenterChunkZ
       ) return;
 
+      const centerChanged = centerX !== streamCenterChunkX || centerZ !== streamCenterChunkZ;
       streamCenterChunkX = centerX;
       streamCenterChunkZ = centerZ;
 
-      // Load nearby chunks first, nearest to the player.
+      // Queue nearby chunks nearest-first; build only a small number each frame.
       const desired: Array<{ x: number; z: number; distance: number }> = [];
-      for (let x = centerX - CHUNK_RADIUS; x <= centerX + CHUNK_RADIUS; x++) {
-        for (let z = centerZ - CHUNK_RADIUS; z <= centerZ + CHUNK_RADIUS; z++) {
+      for (let x = centerX - renderDistance; x <= centerX + renderDistance; x++) {
+        for (let z = centerZ - renderDistance; z <= centerZ + renderDistance; z++) {
           desired.push({
             x,
             z,
@@ -908,20 +960,17 @@ async function initialize() {
       }
       desired.sort((a, b) => a.distance - b.distance);
 
-      for (const target of desired) {
-        const key = chunkKey(target.x, target.z);
-        if (!loadedChunks.has(key)) {
-          createChunk(target.x, target.z, worldSeed);
-        }
-      }
+      chunkBuildQueue = desired
+        .filter(target => !loadedChunks.has(chunkKey(target.x, target.z)))
+        .map(target => ({ x: target.x, z: target.z }));
 
-      // Release meshes and GPU buffers outside the active 5x5 window.
+      // Release meshes and GPU buffers outside the active render window.
       for (const [key, mesh] of loadedChunks) {
         const chunkX = mesh.userData.chunkX as number;
         const chunkZ = mesh.userData.chunkZ as number;
         if (
-          Math.abs(chunkX - centerX) > CHUNK_RADIUS ||
-          Math.abs(chunkZ - centerZ) > CHUNK_RADIUS
+          Math.abs(chunkX - centerX) > renderDistance ||
+          Math.abs(chunkZ - centerZ) > renderDistance
         ) {
           worldGroup.remove(mesh);
           mesh.geometry.dispose();
@@ -929,15 +978,37 @@ async function initialize() {
         }
       }
 
-      generateVegetation(worldSeed, centerX, centerZ);
+      if (centerChanged || force) generateVegetation(worldSeed, centerX, centerZ);
 
+      const targetCount = (renderDistance * 2 + 1) ** 2;
       status.textContent =
-        `SEED ${worldSeed} | ${loadedChunks.size} ACTIVE CHUNKS | STREAMING`;
+        `SEED ${worldSeed} | ${loadedChunks.size}/${targetCount} CHUNKS | ${chunkBuildQueue.length} QUEUED`;
 
       console.log('Streaming window updated:', {
         center: [centerX, centerZ],
-        loadedChunks: loadedChunks.size
+        loadedChunks: loadedChunks.size,
+        queuedChunks: chunkBuildQueue.length,
+        renderDistance
       });
+    }
+
+    function processChunkQueue(maxPerFrame = 2) {
+      for (let i = 0; i < maxPerFrame && chunkBuildQueue.length > 0; i++) {
+        const next = chunkBuildQueue.shift()!;
+        if (!loadedChunks.has(chunkKey(next.x, next.z))) {
+          createChunk(next.x, next.z, worldSeed);
+        }
+      }
+      const total = (renderDistance * 2 + 1) ** 2;
+      status.textContent = `SEED ${worldSeed} | ${loadedChunks.size}/${total} CHUNKS | ${chunkBuildQueue.length} QUEUED`;
+    }
+
+    function setRenderDistance(value: number) {
+      renderDistance = THREE.MathUtils.clamp(Math.round(value), 1, 8);
+      renderDistanceInput.value = String(renderDistance);
+      const diameter = renderDistance * 2 + 1;
+      distanceValue.textContent = `${diameter} × ${diameter} (${diameter * diameter} chunks)`;
+      updateStreaming(true);
     }
 
     function generateWorld(seed: number) {
@@ -948,6 +1019,7 @@ async function initialize() {
         mesh.geometry.dispose();
       }
       loadedChunks.clear();
+      chunkBuildQueue = [];
 
       for (const child of [...vegetationGroup.children]) {
         const mesh = child as THREE.InstancedMesh;
@@ -1143,6 +1215,28 @@ async function initialize() {
     }
 
     // --------------------------------------------------
+    // GRAPHICS SETTINGS
+    // --------------------------------------------------
+
+    renderDistanceInput.value = String(renderDistance);
+    distanceValue.textContent = '5 × 5 (25 chunks)';
+    renderDistanceInput.addEventListener('input', () => setRenderDistance(Number(renderDistanceInput.value)));
+    autoAdjustInput.addEventListener('change', () => {
+      performanceReadout.textContent = autoAdjustInput.checked
+        ? 'Automatic adjustment enabled' : 'Automatic adjustment disabled';
+    });
+    terrainQualityInput.addEventListener('change', () => {
+      terrainQuality = terrainQualityInput.value as typeof terrainQuality;
+      applyTerrainQuality();
+    });
+    shadowQualityInput.addEventListener('change', () => {
+      shadowQuality = shadowQualityInput.value as typeof shadowQuality;
+      applyShadowQuality();
+    });
+    applyTerrainQuality();
+    applyShadowQuality();
+
+    // --------------------------------------------------
     // START WORLD
     // --------------------------------------------------
 
@@ -1183,16 +1277,32 @@ async function initialize() {
     // MAIN LOOP
     // --------------------------------------------------
 
+    let fpsFrames = 0;
+    let fpsElapsed = 0;
+
     function animate() {
       requestAnimationFrame(animate);
-
       const delta = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.elapsedTime;
 
       updatePlayer(delta);
       updateStreaming();
+      processChunkQueue(2);
       updateSun(elapsed);
       updateClouds(elapsed);
+
+      fpsFrames++;
+      fpsElapsed += delta;
+      if (fpsElapsed >= 2) {
+        const fps = Math.round(fpsFrames / fpsElapsed);
+        performanceReadout.textContent = `Performance: ${fps} FPS · ${loadedChunks.size} chunks loaded`;
+        if (autoAdjustInput.checked) {
+          if (fps < 42 && renderDistance > 1) setRenderDistance(renderDistance - 1);
+          else if (fps > 58 && renderDistance < 8) setRenderDistance(renderDistance + 1);
+        }
+        fpsFrames = 0;
+        fpsElapsed = 0;
+      }
 
       renderer.render(scene, camera);
     }
