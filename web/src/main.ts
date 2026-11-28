@@ -543,8 +543,8 @@ async function initialize() {
 
     function getTerrainHeight(x: number, z: number): number {
       return engine.VoxelChunk.terrainHeightAt(
-        Math.floor(x),
-        Math.floor(z),
+        x,
+        z,
         worldSeed >>> 0
       );
     }
