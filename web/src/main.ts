@@ -9,8 +9,7 @@ document.body.style.cssText =
 app.innerHTML = `
   <div id="ui">
     <div id="brand">INFYNITI <span>WORLDS</span></div>
-    <div id="status">GENERATING WORLD...</div>
-    <button id="new-world">GENERATE NEW WORLD</button>
+    <div id="status">LOADING WORLD...</div>
     <button id="settings-toggle">GRAPHICS SETTINGS</button>
     <section id="settings-panel">
       <div class="settings-title">GRAPHICS SETTINGS</div>
@@ -33,8 +32,6 @@ style.textContent = `
   #brand { position:absolute;top:24px;left:28px;font-size:22px;font-weight:800;letter-spacing:3px; }
   #brand span { color:#75bd58; }
   #status { position:absolute;top:62px;left:30px;color:#a8b8c8;font-size:11px;letter-spacing:2px; }
-  #new-world { position:absolute;top:92px;left:28px;pointer-events:auto;background:#355d37;color:white;border:1px solid #6c9c61;padding:10px 14px;cursor:pointer;font-size:11px;letter-spacing:1px; }
-  #new-world:hover { background:#477b48; }
   #settings-toggle { position:absolute;top:92px;left:218px;pointer-events:auto;background:#263b4d;color:white;border:1px solid #536b7d;padding:10px 14px;cursor:pointer;font-size:11px;letter-spacing:1px; }
   #settings-panel { display:none;position:absolute;top:132px;left:28px;width:300px;box-sizing:border-box;padding:16px;background:rgba(13,24,34,.96);border:1px solid #536b7d;border-radius:5px;pointer-events:auto;box-shadow:0 8px 28px rgba(0,0,0,.35); }
   #settings-panel.open { display:block; }
@@ -55,7 +52,6 @@ document.head.appendChild(style);
 
 const status = document.querySelector<HTMLDivElement>('#status')!;
 const viewport = document.querySelector<HTMLDivElement>('#viewport')!;
-const newWorldButton = document.querySelector<HTMLButtonElement>('#new-world')!;
 const hint = document.querySelector<HTMLDivElement>('#hint')!;
 const settingsToggle = document.querySelector<HTMLButtonElement>('#settings-toggle')!;
 const settingsPanel = document.querySelector<HTMLElement>('#settings-panel')!;
@@ -128,7 +124,7 @@ async function initialize() {
     let renderDistance = 2;
     const WORLD_SIZE = CHUNK_SIZE * (renderDistance * 2 + 1);
 
-    let worldSeed = Math.floor(Math.random() * 1000000000);
+    const WORLD_DETAIL_VARIATION = 12345;
 
     const worldCenter = new THREE.Vector3(
       WORLD_SIZE / 2,
@@ -542,11 +538,7 @@ async function initialize() {
     // Coordinates are floored to match the voxel columns.
 
     function getTerrainHeight(x: number, z: number): number {
-      return engine.VoxelChunk.terrainHeightAt(
-        x,
-        z,
-        worldSeed >>> 0
-      );
+      return engine.VoxelChunk.terrainHeightAt(x, z);
     }
 
     // --------------------------------------------------
@@ -899,9 +891,9 @@ async function initialize() {
       return `${x},${z}`;
     }
 
-    function createChunk(chunkX: number, chunkZ: number, seed: number) {
+    function createChunk(chunkX: number, chunkZ: number) {
       const chunk = new engine.VoxelChunk();
-      chunk.generateTerrain(chunkX, chunkZ, seed);
+      chunk.generateTerrain(chunkX, chunkZ);
 
       const rawMesh = chunk.buildMesh();
       const vertexCount = rawMesh.size() / 9;
@@ -981,11 +973,11 @@ async function initialize() {
         }
       }
 
-      if (centerChanged || force) generateVegetation(worldSeed, centerX, centerZ);
+      if (centerChanged || force) generateVegetation(WORLD_DETAIL_VARIATION, centerX, centerZ);
 
       const targetCount = (renderDistance * 2 + 1) ** 2;
       status.textContent =
-        `SEED ${worldSeed} | ${loadedChunks.size}/${targetCount} CHUNKS | ${chunkBuildQueue.length} QUEUED`;
+        `${loadedChunks.size}/${targetCount} CHUNKS | ${chunkBuildQueue.length} QUEUED`;
 
       console.log('Streaming window updated:', {
         center: [centerX, centerZ],
@@ -999,11 +991,11 @@ async function initialize() {
       for (let i = 0; i < maxPerFrame && chunkBuildQueue.length > 0; i++) {
         const next = chunkBuildQueue.shift()!;
         if (!loadedChunks.has(chunkKey(next.x, next.z))) {
-          createChunk(next.x, next.z, worldSeed);
+          createChunk(next.x, next.z);
         }
       }
       const total = (renderDistance * 2 + 1) ** 2;
-      status.textContent = `SEED ${worldSeed} | ${loadedChunks.size}/${total} CHUNKS | ${chunkBuildQueue.length} QUEUED`;
+      status.textContent = `${loadedChunks.size}/${total} CHUNKS | ${chunkBuildQueue.length} QUEUED`;
     }
 
     function setRenderDistance(value: number) {
@@ -1014,8 +1006,7 @@ async function initialize() {
       updateStreaming(true);
     }
 
-    function generateWorld(seed: number) {
-      worldSeed = seed;
+    function initializeWorld() {
 
       for (const mesh of loadedChunks.values()) {
         worldGroup.remove(mesh);
@@ -1243,7 +1234,7 @@ async function initialize() {
     // START WORLD
     // --------------------------------------------------
 
-    generateWorld(worldSeed);
+    initializeWorld();
 
     player.position.y =
       getTerrainHeight(40, 40) + 2;
@@ -1253,22 +1244,7 @@ async function initialize() {
     updateClouds(0);
     updateSun(0);
 
-    newWorldButton.addEventListener('click', () => {
-      worldSeed = Math.floor(Math.random() * 1000000000);
 
-      status.textContent = 'GENERATING NEW WORLD...';
-
-      player.position.set(
-        40,
-        getTerrainHeight(40, 40) + 2,
-        40
-      );
-
-      player.velocityY = 0;
-      player.grounded = true;
-      generateWorld(worldSeed);
-      updateCamera();
-    });
 
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
