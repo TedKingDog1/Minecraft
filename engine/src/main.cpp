@@ -83,7 +83,7 @@ private:
         return t * t * (3.0f - 2.0f * t);
     }
 
-    static int terrainHeight(int x, int z, uint32_t worldSeed) {
+    static float terrainHeightSmooth(int x, int z, uint32_t worldSeed) {
         // Broad elevation changes and gentle lowland variation.
         float continental = valueNoise(
             x * 0.012f, z * 0.012f, worldSeed
@@ -119,11 +119,12 @@ private:
         float finalHeight =
             lowlandHeight + mountainMask * mountainHeight;
 
-        return std::clamp(
-            static_cast<int>(std::round(finalHeight)),
-            3,
-            SIZE_Y - 4
-        );
+        return std::clamp(finalHeight, 3.0f, static_cast<float>(SIZE_Y - 4));
+    }
+
+
+    static int terrainHeight(int x, int z, uint32_t worldSeed) {
+        return static_cast<int>(std::round(terrainHeightSmooth(x, z, worldSeed)));
     }
 
     static uint8_t surfaceType(
@@ -202,8 +203,8 @@ public:
         return SIZE_Y;
     }
 
-    static int terrainHeightAt(int x, int z, uint32_t worldSeed) {
-        return terrainHeight(x, z, worldSeed);
+    static float terrainHeightAt(int x, int z, uint32_t worldSeed) {
+        return terrainHeightSmooth(x, z, worldSeed);
     }
 
     void generateTerrain(int cx, int cz, uint32_t worldSeed) {
@@ -252,154 +253,72 @@ public:
 
     std::vector<float> buildMesh() const {
         std::vector<float> mesh;
+        using Vec3 = std::array<float, 3>;
+        const int originX = chunkX * SIZE_X;
+        const int originZ = chunkZ * SIZE_Z;
 
-        for (int d = 0; d < 3; d++) {
-            int u = (d + 1) % 3;
-            int v = (d + 2) % 3;
+        auto density = [&](float x, float y, float z) {
+            return terrainHeightSmooth(
+                static_cast<int>(std::round(originX + x)),
+                static_cast<int>(std::round(originZ + z)), seed
+            ) - y;
+        };
+        auto normalAt = [&](const Vec3& p) {
+            constexpr float e = 0.5f;
+            Vec3 n{
+                -(density(p[0]+e,p[1],p[2])-density(p[0]-e,p[1],p[2])),
+                -(density(p[0],p[1]+e,p[2])-density(p[0],p[1]-e,p[2])),
+                -(density(p[0],p[1],p[2]+e)-density(p[0],p[1],p[2]-e))
+            };
+            float len=std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+            if(len<0.00001f)return Vec3{0.0f,1.0f,0.0f};
+            return Vec3{n[0]/len,n[1]/len,n[2]/len};
+        };
+        auto interpolate=[](const Vec3& p,const Vec3& q,float dp,float dq) {
+            float t=std::clamp(dp/(dp-dq),0.0f,1.0f);
+            return Vec3{p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t,p[2]+(q[2]-p[2])*t};
+        };
+        auto emitTriangle=[&](Vec3 p,Vec3 q,Vec3 r) {
+            Vec3 np=normalAt(p),nq=normalAt(q),nr=normalAt(r);
+            Vec3 u{q[0]-p[0],q[1]-p[1],q[2]-p[2]};
+            Vec3 v{r[0]-p[0],r[1]-p[1],r[2]-p[2]};
+            Vec3 face{u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]};
+            if(face[0]*(np[0]+nq[0]+nr[0])+face[1]*(np[1]+nq[1]+nr[1])+face[2]*(np[2]+nq[2]+nr[2])<0.0f){
+                std::swap(q,r);std::swap(nq,nr);
+            }
+            auto color=[](const Vec3& p,const Vec3& n){
+                if(p[1]>49.0f)return Vec3{0.82f,0.86f,0.88f};
+                if(n[1]<0.76f||p[1]>37.0f)return Vec3{0.43f,0.45f,0.46f};
+                return Vec3{0.25f,0.56f,0.18f};
+            };
+            addVertex(mesh,p,np,color(p,np));
+            addVertex(mesh,q,nq,color(q,nq));
+            addVertex(mesh,r,nr,color(r,nr));
+        };
 
-            int dimD = DIMS[d];
-            int dimU = DIMS[u];
-            int dimV = DIMS[v];
-
-            std::vector<int> mask(dimU * dimV);
-
-            std::array<int, 3> x{0, 0, 0};
-
-            for (x[d] = -1; x[d] < dimD; x[d]++) {
-                std::fill(mask.begin(), mask.end(), 0);
-
-                for (int j = 0; j < dimV; j++) {
-                    for (int i = 0; i < dimU; i++) {
-                        x[u] = i;
-                        x[v] = j;
-
-                        uint8_t a = sample(x[0], x[1], x[2]);
-
-                        auto neighbor = x;
-                        neighbor[d]++;
-
-                        uint8_t b = sample(
-                            neighbor[0], neighbor[1], neighbor[2]
-                        );
-
-                        int value = 0;
-
-                        if (a != 0 && b == 0) {
-                            value = a;
-                        } else if (a == 0 && b != 0) {
-                            value = -static_cast<int>(b);
-                        }
-
-                        mask[i + j * dimU] = value;
-                    }
-                }
-
-                for (int j = 0; j < dimV; j++) {
-                    for (int i = 0; i < dimU;) {
-                        int value = mask[i + j * dimU];
-
-                        if (value == 0) {
-                            i++;
-                            continue;
-                        }
-
-                        int width = 1;
-
-                        while (
-                            i + width < dimU &&
-                            mask[i + width + j * dimU] == value
-                        ) {
-                            width++;
-                        }
-
-                        int faceHeight = 1;
-                        bool done = false;
-
-                        while (j + faceHeight < dimV && !done) {
-                            for (int k = 0; k < width; k++) {
-                                if (
-                                    mask[i + k + (j + faceHeight) * dimU]
-                                    != value
-                                ) {
-                                    done = true;
-                                    break;
-                                }
-                            }
-
-                            if (!done) faceHeight++;
-                        }
-
-                        std::array<float, 3> p{
-                            static_cast<float>(x[0]),
-                            static_cast<float>(x[1]),
-                            static_cast<float>(x[2])
-                        };
-
-                        p[d] += 1.0f;
-                        p[u] = static_cast<float>(i);
-                        p[v] = static_cast<float>(j);
-
-                        std::array<float, 3> du{0, 0, 0};
-                        std::array<float, 3> dv{0, 0, 0};
-
-                        du[u] = static_cast<float>(width);
-                        dv[v] = static_cast<float>(faceHeight);
-
-                        auto p1 = p;
-                        auto p2 = p;
-                        auto p3 = p;
-
-                        for (int k = 0; k < 3; k++) {
-                            p1[k] += du[k];
-                            p2[k] += du[k] + dv[k];
-                            p3[k] += dv[k];
-                        }
-
-                        float sign = value > 0 ? 1.0f : -1.0f;
-
-                        std::array<float, 3> normal{0, 0, 0};
-                        normal[d] = sign;
-
-                        std::array<float, 3> color;
-
-                        switch (std::abs(value)) {
-                            case 1:
-                                color = {0.25f, 0.65f, 0.19f};
-                                break;
-                            case 2:
-                                color = {0.42f, 0.25f, 0.13f};
-                                break;
-                            default:
-                                color = {0.48f, 0.49f, 0.51f};
-                                break;
-                        }
-
-                        std::array<std::array<float, 3>, 4> corners;
-
-                        if (sign > 0) {
-                            corners = {p, p1, p2, p3};
-                        } else {
-                            corners = {p, p3, p2, p1};
-                        }
-
-                        int triangles[6] = {0, 1, 2, 0, 2, 3};
-
-                        for (int t : triangles) {
-                            addVertex(mesh, corners[t], normal, color);
-                        }
-
-                        for (int row = 0; row < faceHeight; row++) {
-                            for (int col = 0; col < width; col++) {
-                                mask[i + col + (j + row) * dimU] = 0;
-                            }
-                        }
-
-                        i += width;
-                    }
+        // Six tetrahedra per voxel cell form a smooth interpolated isosurface.
+        constexpr int tetra[6][4]={{0,5,1,6},{0,1,2,6},{0,2,3,6},{0,3,7,6},{0,7,4,6},{0,4,5,6}};
+        constexpr int offset[8][3]={{0,0,0},{1,0,0},{1,1,0},{0,1,0},{0,0,1},{1,0,1},{1,1,1},{0,1,1}};
+        for(int x=0;x<SIZE_X;++x)for(int y=0;y<SIZE_Y;++y)for(int z=0;z<SIZE_Z;++z){
+            Vec3 p[8];float d[8];
+            for(int k=0;k<8;++k){
+                p[k]={static_cast<float>(x+offset[k][0]),static_cast<float>(y+offset[k][1]),static_cast<float>(z+offset[k][2])};
+                d[k]=density(p[k][0],p[k][1],p[k][2]);
+            }
+            for(const auto& t:tetra){
+                int in[4],out[4],ni=0,no=0;
+                for(int k=0;k<4;++k){int id=t[k];if(d[id]>=0.0f)in[ni++]=id;else out[no++]=id;}
+                if(ni==0||ni==4)continue;
+                auto edge=[&](int i,int j){return interpolate(p[i],p[j],d[i],d[j]);};
+                if(ni==1)emitTriangle(edge(in[0],out[0]),edge(in[0],out[1]),edge(in[0],out[2]));
+                else if(ni==3)emitTriangle(edge(out[0],in[0]),edge(out[0],in[1]),edge(out[0],in[2]));
+                else{
+                    Vec3 a0=edge(in[0],out[0]),b0=edge(in[0],out[1]);
+                    Vec3 c0=edge(in[1],out[0]),d0=edge(in[1],out[1]);
+                    emitTriangle(a0,c0,d0);emitTriangle(a0,d0,b0);
                 }
             }
         }
-
         return mesh;
     }
 };
