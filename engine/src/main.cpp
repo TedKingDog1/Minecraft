@@ -7,6 +7,11 @@
 
 namespace infyniti {
 
+static std::vector<float> gHeightmap;
+static int gHeightmapWidth = 0;
+static int gHeightmapDepth = 0;
+static float gHeightmapMaxHeight = 56.0f;
+
 enum class BlockType : uint8_t {
     Air = 0,
     Grass = 1,
@@ -83,7 +88,30 @@ private:
         return t * t * (3.0f - 2.0f * t);
     }
 
+    static float sampleHeightmap(float x, float z) {
+        const float maxX = static_cast<float>(gHeightmapWidth - 1);
+        const float maxZ = static_cast<float>(gHeightmapDepth - 1);
+        x = std::clamp(x, 0.0f, maxX);
+        z = std::clamp(z, 0.0f, maxZ);
+
+        const int x0 = static_cast<int>(std::floor(x));
+        const int z0 = static_cast<int>(std::floor(z));
+        const int x1 = std::min(x0 + 1, gHeightmapWidth - 1);
+        const int z1 = std::min(z0 + 1, gHeightmapDepth - 1);
+        const float tx = x - static_cast<float>(x0);
+        const float tz = z - static_cast<float>(z0);
+
+        const float a = gHeightmap[z0 * gHeightmapWidth + x0] * (1.0f - tx)
+                      + gHeightmap[z0 * gHeightmapWidth + x1] * tx;
+        const float b = gHeightmap[z1 * gHeightmapWidth + x0] * (1.0f - tx)
+                      + gHeightmap[z1 * gHeightmapWidth + x1] * tx;
+        return a * (1.0f - tz) + b * tz;
+    }
+
     static float terrainHeightSmooth(float x, float z, uint32_t worldSeed) {
+        if (gHeightmapWidth >= 2 && gHeightmapDepth >= 2) {
+            return 1.0f + sampleHeightmap(x, z) * gHeightmapMaxHeight;
+        }
         // Broad elevation changes and gentle lowland variation.
         float continental = valueNoise(
             x * 0.012f, z * 0.012f, worldSeed
@@ -205,6 +233,39 @@ public:
 
     static float terrainHeightAt(float x, float z) {
         return terrainHeightSmooth(x, z, TERRAIN_VARIATION);
+    }
+
+    static bool setHeightmap(
+        int width, int depth, float maxHeight,
+        const std::vector<float>& values
+    ) {
+        if (width < 2 || depth < 2 ||
+            values.size() != static_cast<size_t>(width) * static_cast<size_t>(depth) ||
+            !std::isfinite(maxHeight) || maxHeight < 1.0f ||
+            maxHeight > static_cast<float>(SIZE_Y - 5)) {
+            return false;
+        }
+
+        gHeightmap = values;
+        for (float& value : gHeightmap) {
+            value = std::clamp(value, 0.0f, 1.0f);
+        }
+        gHeightmapWidth = width;
+        gHeightmapDepth = depth;
+        gHeightmapMaxHeight = maxHeight;
+        return true;
+    }
+
+    static bool hasHeightmap() {
+        return gHeightmapWidth >= 2 && gHeightmapDepth >= 2;
+    }
+
+    static int mapWidth() {
+        return hasHeightmap() ? gHeightmapWidth - 1 : 0;
+    }
+
+    static int mapDepth() {
+        return hasHeightmap() ? gHeightmapDepth - 1 : 0;
     }
 
     void generateTerrain(int cx, int cz) {
@@ -332,6 +393,10 @@ EMSCRIPTEN_BINDINGS(infyniti_worlds) {
         .constructor<>()
         .class_function("size", &infyniti::VoxelChunk::size)
         .class_function("height", &infyniti::VoxelChunk::height)
+        .class_function("setHeightmap", &infyniti::VoxelChunk::setHeightmap)
+        .class_function("hasHeightmap", &infyniti::VoxelChunk::hasHeightmap)
+        .class_function("mapWidth", &infyniti::VoxelChunk::mapWidth)
+        .class_function("mapDepth", &infyniti::VoxelChunk::mapDepth)
         .class_function(
             "terrainHeightAt",
             &infyniti::VoxelChunk::terrainHeightAt
