@@ -490,8 +490,8 @@ async function initialize() {
 
       cloudObjects.push({
         mesh,
-        baseX: (cloudRandom() - 0.5) * WORLD_SIZE,
-        baseZ: (cloudRandom() - 0.5) * WORLD_SIZE,
+        baseX: 40 + (cloudRandom() - 0.5) * WORLD_SIZE,
+        baseZ: 40 + (cloudRandom() - 0.5) * WORLD_SIZE,
         altitude: 39 + cloudRandom() * 9,
         speed: 0.25 + cloudRandom() * 0.4,
         phase: cloudRandom() * Math.PI * 2,
@@ -501,10 +501,10 @@ async function initialize() {
 
     function updateClouds(elapsed: number) {
       for (const cloud of cloudObjects) {
-        const x = player.position.x + cloud.baseX
-          + elapsed * cloud.speed;
+        // Clouds live in world space; camera/player movement must not carry them.
+        const x = cloud.baseX + elapsed * cloud.speed;
 
-        const z = player.position.z + cloud.baseZ
+        const z = cloud.baseZ
           + Math.sin(elapsed * 0.08 + cloud.phase) * 1.8;
 
         const y = cloud.altitude
