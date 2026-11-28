@@ -25,7 +25,8 @@ app.innerHTML = `
       <label class="setting-row"><span>Shadows</span><select id="shadow-quality"><option value="off">Off</option><option value="low">Low</option><option value="high" selected>High</option></select></label>
       <div id="performance-readout">Performance: measuring...</div>
     </section>
-    <div id="controls">WASD: MOVE &nbsp; SPACE: JUMP &nbsp; SHIFT: SPRINT<br>CLICK: CAPTURE MOUSE &nbsp; ESC: RELEASE</div>
+    <div id="controls">WASD: MOVE &nbsp; SPACE: JUMP &nbsp; SHIFT: SPRINT<br>F: TOGGLE FLIGHT &nbsp; CLICK: CAPTURE MOUSE &nbsp; ESC: RELEASE</div>
+    <div id="flight-indicator">FREE FLIGHT ACTIVE</div>
     <div id="crosshair">+</div>
     <div id="hint">CLICK TO PLAY</div>
   </div>
@@ -53,6 +54,7 @@ style.textContent = `
   .setting-row select { width:100%;background:#1b2b38;color:white;border:1px solid #536b7d;padding:7px;border-radius:3px; }
   #performance-readout { border-top:1px solid #344958;padding-top:10px;margin-top:14px;font-size:11px;color:#9eabb8; }
   #controls { position:absolute;bottom:24px;left:28px;color:#9eabb8;font-size:11px;letter-spacing:1px;line-height:1.8; }
+  #flight-indicator { display:none;position:absolute;top:24px;right:28px;padding:9px 13px;background:rgba(32,75,54,.9);border:1px solid #75bd58;color:#d9f4d0;font-size:11px;font-weight:700;letter-spacing:2px; }
   #crosshair { position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:24px;color:white;text-shadow:0 1px 4px black; }
   #hint { position:absolute;top:calc(50% + 28px);left:50%;transform:translateX(-50%);font-size:11px;letter-spacing:2px;color:#d5e0e8;text-shadow:0 1px 4px black; }
   #viewport { position:fixed;inset:0; }
@@ -63,6 +65,7 @@ document.head.appendChild(style);
 const status = document.querySelector<HTMLDivElement>('#status')!;
 const viewport = document.querySelector<HTMLDivElement>('#viewport')!;
 const hint = document.querySelector<HTMLDivElement>('#hint')!;
+const flightIndicator = document.querySelector<HTMLDivElement>('#flight-indicator')!;
 const settingsToggle = document.querySelector<HTMLButtonElement>('#settings-toggle')!;
 const settingsPanel = document.querySelector<HTMLElement>('#settings-panel')!;
 const renderDistanceInput = document.querySelector<HTMLInputElement>('#render-distance')!;
@@ -539,6 +542,7 @@ async function initialize() {
 
     let yaw = 0;
     let pitch = 0;
+    let flying = false;
 
     const keys = new Set<string>();
     const clock = new THREE.Clock();
@@ -1214,7 +1218,15 @@ async function initialize() {
           .includes(event.code)
       ) event.preventDefault();
 
-      if (event.code === 'Space' && player.grounded) {
+      if (event.code === 'KeyF' && !event.repeat) {
+        flying = !flying;
+        player.velocityY = 0;
+        player.grounded = !flying;
+        flightIndicator.style.display = flying ? 'block' : 'none';
+        status.textContent = flying ? 'FREE FLIGHT ENABLED' : 'FLIGHT DISABLED';
+      }
+
+      if (event.code === 'Space' && player.grounded && !flying) {
         player.velocityY = JUMP_SPEED;
         player.grounded = false;
       }
@@ -1232,7 +1244,9 @@ async function initialize() {
 
     function updatePlayer(delta: number) {
       const forward = new THREE.Vector3(
-        -Math.sin(yaw), 0, -Math.cos(yaw)
+        -Math.sin(yaw) * Math.cos(pitch),
+        -Math.sin(pitch),
+        -Math.cos(yaw) * Math.cos(pitch)
       );
 
       const right = new THREE.Vector3(
@@ -1241,47 +1255,56 @@ async function initialize() {
 
       const movement = new THREE.Vector3();
 
-      if (keys.has('KeyW')) movement.add(forward);
-      if (keys.has('KeyS')) movement.sub(forward);
+      if (keys.has('KeyW')) movement.add(flying ? forward : new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)));
+      if (keys.has('KeyS')) movement.sub(flying ? forward : new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)));
       if (keys.has('KeyD')) movement.add(right);
       if (keys.has('KeyA')) movement.sub(right);
 
-      if (movement.lengthSq() > 0) {
-        movement.normalize();
+      const fast = keys.has('ShiftLeft') || keys.has('ShiftRight');
 
-        const speed =
-          keys.has('ShiftLeft') || keys.has('ShiftRight')
-            ? SPRINT_SPEED
-            : WALK_SPEED;
+      if (flying) {
+        if (keys.has('Space')) movement.y += 1;
+        if (keys.has('ControlLeft') || keys.has('ControlRight')) movement.y -= 1;
 
-        const nextX =
-          player.position.x + movement.x * speed * delta;
+        if (movement.lengthSq() > 0) {
+          movement.normalize();
+          const speed = fast ? 72 : 24;
+          player.position.addScaledVector(movement, speed * delta);
+        }
 
-        const nextZ =
-          player.position.z + movement.z * speed * delta;
-
-        player.position.x = Number.isFinite(activeMapWidth)
-          ? THREE.MathUtils.clamp(nextX, 0.5, activeMapWidth - 0.5)
-          : nextX;
-        player.position.z = Number.isFinite(activeMapDepth)
-          ? THREE.MathUtils.clamp(nextZ, 0.5, activeMapDepth - 0.5)
-          : nextZ;
-      }
-
-      const ground = getTerrainHeight(
-        player.position.x,
-        player.position.z
-      ) + 1;
-
-      player.velocityY -= GRAVITY * delta;
-      player.position.y += player.velocityY * delta;
-
-      if (player.position.y <= ground) {
-        player.position.y = ground;
         player.velocityY = 0;
-        player.grounded = true;
-      } else {
         player.grounded = false;
+      } else {
+        movement.y = 0;
+        if (movement.lengthSq() > 0) {
+          movement.normalize();
+          const speed = fast ? SPRINT_SPEED : WALK_SPEED;
+          const nextX = player.position.x + movement.x * speed * delta;
+          const nextZ = player.position.z + movement.z * speed * delta;
+
+          player.position.x = Number.isFinite(activeMapWidth)
+            ? THREE.MathUtils.clamp(nextX, 0.5, activeMapWidth - 0.5)
+            : nextX;
+          player.position.z = Number.isFinite(activeMapDepth)
+            ? THREE.MathUtils.clamp(nextZ, 0.5, activeMapDepth - 0.5)
+            : nextZ;
+        }
+
+        const ground = getTerrainHeight(
+          player.position.x,
+          player.position.z
+        ) + 1;
+
+        player.velocityY -= GRAVITY * delta;
+        player.position.y += player.velocityY * delta;
+
+        if (player.position.y <= ground) {
+          player.position.y = ground;
+          player.velocityY = 0;
+          player.grounded = true;
+        } else {
+          player.grounded = false;
+        }
       }
 
       updateCamera();
