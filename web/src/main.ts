@@ -16,7 +16,7 @@ app.innerHTML = `
       <div class="settings-title">GRAPHICS SETTINGS</div>
       <label class="setting-row"><span>Render distance <strong id="distance-value">5 × 5 (25 chunks)</strong></span><input id="render-distance" type="range" min="1" max="8" step="1" value="2"></label>
       <label class="setting-row"><span>Automatic performance adjustment</span><input id="auto-adjust" type="checkbox"></label>
-      <label class="setting-row"><span>Terrain quality</span><select id="terrain-quality"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option></select></label>
+      <label class="setting-row"><span>Render resolution</span><select id="terrain-quality"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option></select></label>
       <label class="setting-row"><span>Shadows</span><select id="shadow-quality"><option value="off">Off</option><option value="low">Low</option><option value="high" selected>High</option></select></label>
       <div id="performance-readout">Performance: measuring...</div>
     </section>
@@ -670,6 +670,9 @@ async function initialize() {
         side: THREE.DoubleSide
       });
 
+      const treeSpacing = renderDistance >= 6 ? 4.0 : renderDistance >= 4 ? 3.2 : 2.5;
+      const grassSpacing = renderDistance >= 6 ? 3.2 : renderDistance >= 4 ? 2.4 : 1.6;
+
       const trunks: THREE.Matrix4[] = [];
       const oaks: THREE.Matrix4[] = [];
       const pines: THREE.Matrix4[] = [];
@@ -706,10 +709,10 @@ async function initialize() {
       }
 
       // Trees: clustered forests with open areas between them.
-      for (let x = minX + 3; x < maxX - 3; x += 2.5) {
-        for (let z = minZ + 3; z < maxZ - 3; z += 2.5) {
-          const gx = Math.floor(x / 2.5);
-          const gz = Math.floor(z / 2.5);
+      for (let x = minX + 3; x < maxX - 3; x += treeSpacing) {
+        for (let z = minZ + 3; z < maxZ - 3; z += treeSpacing) {
+          const gx = Math.floor(x / treeSpacing);
+          const gz = Math.floor(z / treeSpacing);
 
           const random = vegetationHash(gx, gz, seed + 500);
           const patch = vegetationNoise(
@@ -782,10 +785,10 @@ async function initialize() {
       }
 
       // Grass tufts: denser in open meadows, sparse beneath forests.
-      for (let x = minX + 1; x < maxX - 1; x += 1.6) {
-        for (let z = minZ + 1; z < maxZ - 1; z += 1.6) {
-          const gx = Math.floor(x / 1.6);
-          const gz = Math.floor(z / 1.6);
+      for (let x = minX + 1; x < maxX - 1; x += grassSpacing) {
+        for (let z = minZ + 1; z < maxZ - 1; z += grassSpacing) {
+          const gx = Math.floor(x / grassSpacing);
+          const gz = Math.floor(z / grassSpacing);
 
           const random = vegetationHash(gx, gz, seed + 1200);
           const patch = vegetationNoise(
