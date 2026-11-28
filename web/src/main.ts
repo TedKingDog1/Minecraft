@@ -8,9 +8,15 @@ document.body.style.cssText =
 
 app.innerHTML = `
   <div id="ui">
-    <div id="brand">INFYNITI <span>WORLDS</span></div>
+    <div id="brand">BEYOND THE HORIZONS</div>
     <div id="status">LOADING WORLD...</div>
     <button id="settings-toggle">GRAPHICS SETTINGS</button>
+    <button id="heightmap-button">IMPORT HEIGHTMAP</button>
+    <input id="heightmap-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+    <label id="heightmap-scale-label">Maximum elevation
+      <input id="heightmap-scale" type="number" min="8" max="59" step="1" value="56">
+    </label>
+    <div id="map-status">HEIGHTMAP NOT IMPORTED — PROCEDURAL PREVIEW</div>
     <section id="settings-panel">
       <div class="settings-title">GRAPHICS SETTINGS</div>
       <label class="setting-row"><span>Render distance <strong id="distance-value">5 × 5 (25 chunks)</strong></span><input id="render-distance" type="range" min="1" max="8" step="1" value="2"></label>
@@ -33,6 +39,10 @@ style.textContent = `
   #brand span { color:#75bd58; }
   #status { position:absolute;top:62px;left:30px;color:#a8b8c8;font-size:11px;letter-spacing:2px; }
   #settings-toggle { position:absolute;top:92px;left:218px;pointer-events:auto;background:#263b4d;color:white;border:1px solid #536b7d;padding:10px 14px;cursor:pointer;font-size:11px;letter-spacing:1px; }
+  #heightmap-button { position:absolute;top:92px;left:28px;pointer-events:auto;background:#31503c;color:white;border:1px solid #75a86b;padding:10px 14px;cursor:pointer;font-size:11px;letter-spacing:1px; }
+  #heightmap-scale-label { position:absolute;top:140px;left:28px;display:flex;align-items:center;gap:8px;color:#c7d5df;font-size:11px;pointer-events:auto;background:rgba(13,24,34,.88);padding:8px 10px;border-radius:3px; }
+  #heightmap-scale { width:52px;background:#1b2b38;color:white;border:1px solid #536b7d;padding:4px; }
+  #map-status { position:absolute;top:184px;left:28px;max-width:300px;color:#a8b8c8;font-size:10px;letter-spacing:1px;text-shadow:0 1px 3px #000; }
   #settings-panel { display:none;position:absolute;top:132px;left:28px;width:300px;box-sizing:border-box;padding:16px;background:rgba(13,24,34,.96);border:1px solid #536b7d;border-radius:5px;pointer-events:auto;box-shadow:0 8px 28px rgba(0,0,0,.35); }
   #settings-panel.open { display:block; }
   .settings-title { font-size:12px;font-weight:800;letter-spacing:2px;margin-bottom:14px;color:#a9c9d9; }
@@ -61,6 +71,10 @@ const autoAdjustInput = document.querySelector<HTMLInputElement>('#auto-adjust')
 const terrainQualityInput = document.querySelector<HTMLSelectElement>('#terrain-quality')!;
 const shadowQualityInput = document.querySelector<HTMLSelectElement>('#shadow-quality')!;
 const performanceReadout = document.querySelector<HTMLElement>('#performance-readout')!;
+const heightmapButton = document.querySelector<HTMLButtonElement>('#heightmap-button')!;
+const heightmapFileInput = document.querySelector<HTMLInputElement>('#heightmap-file')!;
+const heightmapScaleInput = document.querySelector<HTMLInputElement>('#heightmap-scale')!;
+const mapStatus = document.querySelector<HTMLElement>('#map-status')!;
 
 settingsToggle.addEventListener('click', () => settingsPanel.classList.toggle('open'));
 
@@ -125,6 +139,8 @@ async function initialize() {
     const WORLD_SIZE = CHUNK_SIZE * (renderDistance * 2 + 1);
 
     const WORLD_DETAIL_VARIATION = 12345;
+    let activeMapWidth = Number.POSITIVE_INFINITY;
+    let activeMapDepth = Number.POSITIVE_INFINITY;
 
     const worldCenter = new THREE.Vector3(
       WORLD_SIZE / 2,
@@ -613,10 +629,14 @@ async function initialize() {
       centerChunkZ: number
     ) {
       const activeWorldSize = CHUNK_SIZE * (renderDistance * 2 + 1);
-      const minX = (centerChunkX - renderDistance) * CHUNK_SIZE;
-      const minZ = (centerChunkZ - renderDistance) * CHUNK_SIZE;
-      const maxX = minX + activeWorldSize;
-      const maxZ = minZ + activeWorldSize;
+      const rawMinX = (centerChunkX - renderDistance) * CHUNK_SIZE;
+      const rawMinZ = (centerChunkZ - renderDistance) * CHUNK_SIZE;
+      const rawMaxX = rawMinX + activeWorldSize;
+      const rawMaxZ = rawMinZ + activeWorldSize;
+      const minX = Number.isFinite(activeMapWidth) ? Math.max(0, rawMinX) : rawMinX;
+      const minZ = Number.isFinite(activeMapDepth) ? Math.max(0, rawMinZ) : rawMinZ;
+      const maxX = Number.isFinite(activeMapWidth) ? Math.min(activeMapWidth, rawMaxX) : rawMaxX;
+      const maxZ = Number.isFinite(activeMapDepth) ? Math.min(activeMapDepth, rawMaxZ) : rawMaxZ;
 
       for (const child of [...vegetationGroup.children]) {
         const mesh = child as THREE.InstancedMesh;
@@ -944,8 +964,16 @@ async function initialize() {
 
       // Queue nearby chunks nearest-first; build only a small number each frame.
       const desired: Array<{ x: number; z: number; distance: number }> = [];
-      for (let x = centerX - renderDistance; x <= centerX + renderDistance; x++) {
-        for (let z = centerZ - renderDistance; z <= centerZ + renderDistance; z++) {
+      const minChunkX = Number.isFinite(activeMapWidth) ? 0 : centerX - renderDistance;
+      const minChunkZ = Number.isFinite(activeMapDepth) ? 0 : centerZ - renderDistance;
+      const maxChunkX = Number.isFinite(activeMapWidth)
+        ? Math.ceil(activeMapWidth / CHUNK_SIZE) - 1 : centerX + renderDistance;
+      const maxChunkZ = Number.isFinite(activeMapDepth)
+        ? Math.ceil(activeMapDepth / CHUNK_SIZE) - 1 : centerZ + renderDistance;
+      for (let x = Math.max(minChunkX, centerX - renderDistance);
+           x <= Math.min(maxChunkX, centerX + renderDistance); x++) {
+        for (let z = Math.max(minChunkZ, centerZ - renderDistance);
+             z <= Math.min(maxChunkZ, centerZ + renderDistance); z++) {
           desired.push({
             x,
             z,
@@ -975,7 +1003,7 @@ async function initialize() {
 
       if (centerChanged || force) generateVegetation(WORLD_DETAIL_VARIATION, centerX, centerZ);
 
-      const targetCount = (renderDistance * 2 + 1) ** 2;
+      const targetCount = loadedChunks.size + chunkBuildQueue.length;
       status.textContent =
         `${loadedChunks.size}/${targetCount} CHUNKS | ${chunkBuildQueue.length} QUEUED`;
 
@@ -994,7 +1022,7 @@ async function initialize() {
           createChunk(next.x, next.z);
         }
       }
-      const total = (renderDistance * 2 + 1) ** 2;
+      const total = loadedChunks.size + chunkBuildQueue.length;
       status.textContent = `${loadedChunks.size}/${total} CHUNKS | ${chunkBuildQueue.length} QUEUED`;
     }
 
@@ -1030,6 +1058,91 @@ async function initialize() {
       streamCenterChunkZ = Number.NaN;
       updateStreaming(true);
     }
+
+    heightmapButton.addEventListener('click', () => heightmapFileInput.click());
+
+    heightmapFileInput.addEventListener('change', async () => {
+      const file = heightmapFileInput.files?.[0];
+      if (!file) return;
+
+      mapStatus.textContent = 'READING HEIGHTMAP...';
+      heightmapButton.disabled = true;
+
+      try {
+        const bitmap = await createImageBitmap(file);
+        const maxSpan = 512;
+        const scale = Math.min(
+          1,
+          maxSpan / Math.max(bitmap.width - 1, bitmap.height - 1)
+        );
+        const targetWidth = Math.max(
+          17,
+          Math.ceil(((bitmap.width - 1) * scale) / CHUNK_SIZE) * CHUNK_SIZE + 1
+        );
+        const targetDepth = Math.max(
+          17,
+          Math.ceil(((bitmap.height - 1) * scale) / CHUNK_SIZE) * CHUNK_SIZE + 1
+        );
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetWidth;
+        canvas.height = targetDepth;
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        if (!context) throw new Error('Could not decode the heightmap image');
+
+        context.imageSmoothingEnabled = true;
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(bitmap, 0, 0, targetWidth, targetDepth);
+        bitmap.close();
+
+        const pixels = context.getImageData(0, 0, targetWidth, targetDepth).data;
+        const values = new engine.FloatVector();
+        for (let i = 0; i < pixels.length; i += 4) {
+          const luminance = (
+            pixels[i] * 0.2126 +
+            pixels[i + 1] * 0.7152 +
+            pixels[i + 2] * 0.0722
+          ) / 255;
+          values.push(luminance);
+        }
+
+        const maxElevation = THREE.MathUtils.clamp(
+          Number(heightmapScaleInput.value) || 56,
+          8,
+          engine.VoxelChunk.height() - 5
+        );
+        const imported = engine.VoxelChunk.setHeightmap(
+          targetWidth, targetDepth, maxElevation, values
+        );
+        values.delete();
+
+        if (!imported) throw new Error('The terrain engine rejected this heightmap');
+
+        activeMapWidth = engine.VoxelChunk.mapWidth();
+        activeMapDepth = engine.VoxelChunk.mapDepth();
+        player.position.set(
+          activeMapWidth / 2,
+          getTerrainHeight(activeMapWidth / 2, activeMapDepth / 2) + 2,
+          activeMapDepth / 2
+        );
+        player.velocityY = 0;
+        player.grounded = true;
+
+        initializeWorld();
+        updateCamera();
+
+        mapStatus.textContent =
+          `HEIGHTMAP LOADED · ${targetWidth} × ${targetDepth} SAMPLES · ${activeMapWidth} × ${activeMapDepth} WORLD UNITS`;
+      } catch (error) {
+        console.error('Heightmap import failed:', error);
+        mapStatus.textContent = error instanceof Error
+          ? `IMPORT FAILED · ${error.message}`
+          : 'HEIGHTMAP IMPORT FAILED';
+      } finally {
+        heightmapButton.disabled = false;
+        heightmapFileInput.value = '';
+      }
+    });
 
     // --------------------------------------------------
     // INPUT
@@ -1114,8 +1227,12 @@ async function initialize() {
         const nextZ =
           player.position.z + movement.z * speed * delta;
 
-        player.position.x = nextX;
-        player.position.z = nextZ;
+        player.position.x = Number.isFinite(activeMapWidth)
+          ? THREE.MathUtils.clamp(nextX, 0.5, activeMapWidth - 0.5)
+          : nextX;
+        player.position.z = Number.isFinite(activeMapDepth)
+          ? THREE.MathUtils.clamp(nextZ, 0.5, activeMapDepth - 0.5)
+          : nextZ;
       }
 
       const ground = getTerrainHeight(
