@@ -83,7 +83,7 @@ private:
         return t * t * (3.0f - 2.0f * t);
     }
 
-    static float terrainHeightSmooth(int x, int z, uint32_t worldSeed) {
+    static float terrainHeightSmooth(float x, float z, uint32_t worldSeed) {
         // Broad elevation changes and gentle lowland variation.
         float continental = valueNoise(
             x * 0.012f, z * 0.012f, worldSeed
@@ -203,7 +203,7 @@ public:
         return SIZE_Y;
     }
 
-    static float terrainHeightAt(int x, int z, uint32_t worldSeed) {
+    static float terrainHeightAt(float x, float z, uint32_t worldSeed) {
         return terrainHeightSmooth(x, z, worldSeed);
     }
 
@@ -259,8 +259,9 @@ public:
 
         auto density = [&](float x, float y, float z) {
             return terrainHeightSmooth(
-                static_cast<int>(std::round(originX + x)),
-                static_cast<int>(std::round(originZ + z)), seed
+                static_cast<float>(originX) + x,
+                static_cast<float>(originZ) + z,
+                seed
             ) - y;
         };
         auto normalAt = [&](const Vec3& p) {
